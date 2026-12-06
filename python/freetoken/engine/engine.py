@@ -526,7 +526,13 @@ class Engine:
             assert not torch.cuda.is_initialized()
         set_tp_info(rank=config.tp_info.rank, size=config.tp_info.size)
         set_quant_backend(_adjust_ftw_quant_backend(config.model_path, QuantBackend.parse(config.quant_backend)))
-        _ensure_expandable_segments()  # before the first CUDA allocation below
+        # torch_musa cannot allocate during graph capture while expandable segments is
+        # on ("operation not permitted when stream is capturing"), so skip it when the
+        # run will capture CUDA graphs.
+        graphs_requested = bool(config.cuda_graph_bs) or bool(config.cuda_graph_max_bs)
+        _ensure_expandable_segments(
+            enabled=not (graphs_requested and getattr(torch.version, "musa", None) is not None)
+        )  # before the first CUDA allocation below
 
         from freetoken.gpu_select import bind_assigned_gpu
 
@@ -1608,7 +1614,7 @@ def _fused_resident_ok(model_config) -> bool:
     return getattr(model_config, "moe_weight_format", None) in (None, "bf16", "mxfp4")
 
 
-def _ensure_expandable_segments() -> None:
+def _ensure_expandable_segments(enabled: bool = True) -> None:
     """Default the CUDA allocator to expandable segments.
 
     The motivating case is the offload prefill, which repeatedly dequantizes
@@ -1624,6 +1630,9 @@ def _ensure_expandable_segments() -> None:
     caller guarantees CUDA is not yet initialized). Any user-provided allocator config
     is respected and left untouched.
     """
+    if not enabled:
+        logger.info_rank0("Skipping expandable_segments: required for CUDA graph capture")
+        return
     if os.environ.get("PYTORCH_ALLOC_CONF") or os.environ.get("PYTORCH_CUDA_ALLOC_CONF"):
         return
     try:
