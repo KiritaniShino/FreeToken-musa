@@ -27,12 +27,32 @@ DEFAULT_LDFLAGS = []
 
 CUDA_ARCH_LIST_ENV = "TVM_FFI_CUDA_ARCH_LIST"
 ROCM_ARCH_LIST_ENV = "TVM_FFI_ROCM_ARCH_LIST"
+MUSA_ARCH_LIST_ENV = "TVM_FFI_MUSA_ARCH_LIST"
 
 
 def _is_rocm() -> bool:
     import torch
 
     return getattr(torch.version, "hip", None) is not None
+
+
+def _is_musa() -> bool:
+    import torch
+
+    return getattr(torch.version, "musa", None) is not None
+
+
+def _musa_arch_list() -> List[str]:
+    """MUSA archs as tvm-ffi parses them ("2.2", or "22"); tvm-ffi emits --offload-arch=mp_XX."""
+    arch_list = os.getenv(MUSA_ARCH_LIST_ENV, "").split()
+    if arch_list:
+        return arch_list
+    import torch
+
+    if not torch.cuda.is_available():
+        return []
+    major, minor = torch.cuda.get_device_capability()
+    return [f"{major}.{minor}"]
 
 
 def _cuda_arch_list() -> List[str]:
@@ -89,6 +109,16 @@ def _cuda_cflags(extra: List[str], arch_list: List[str]) -> List[str]:
         cc = max(arch_list, key=_rank).rstrip("a").replace(".", "")
         flags = flags + [f"-gencode=arch=compute_{cc},code=compute_{cc}"]
     return flags
+
+
+def _musa_cflags(extra: List[str]) -> List[str]:
+    """mcc flags for a kernel build. The musamapping plugin maps the CUDA headers and
+    API these sources use onto MUSA; plain mcc rejects the mp_XX offload arch and cannot
+    find <cuda_runtime.h>. tvm-ffi adds --offload-arch itself."""
+    plugin = os.path.join(os.environ.get("MUSA_HOME", "/usr/local/musa"), "tools", "musamapping", "libMusaMapping.so")
+    if os.path.exists(plugin):
+        return DEFAULT_CFLAGS + extra + ["-x", "musa", f"-fplugin={plugin}"]
+    return DEFAULT_CFLAGS + extra + ["-mtgpu"]
 
 
 def _hip_cflags(extra: List[str], arch_list: List[str]) -> List[str]:
@@ -305,10 +335,13 @@ def load_aot(
         return prebuilt
 
     is_rocm = _is_rocm()
+    is_musa = _is_musa()
     arch_list: List[str] = []
     if cuda_files:
         if is_rocm:
             arch_list = _rocm_arch_list()
+        elif is_musa:
+            arch_list = _musa_arch_list()
         else:
             from freetoken.kernel._toolchain import check_nvcc_matches_torch
 
@@ -331,6 +364,10 @@ def load_aot(
         cuda_cflags = _hip_cflags(extra_cuda_cflags, arch_list)
         runtime_ldflags = _rocm_link_flags()
         arch_list_env = ROCM_ARCH_LIST_ENV
+    elif is_musa:
+        cuda_cflags = _musa_cflags(extra_cuda_cflags)
+        runtime_ldflags = []
+        arch_list_env = MUSA_ARCH_LIST_ENV
     else:
         cuda_cflags = _cuda_cflags(extra_cuda_cflags, arch_list)
         runtime_ldflags = []
@@ -367,10 +404,13 @@ def load_jit(
         return prebuilt
 
     is_rocm = _is_rocm()
+    is_musa = _is_musa()
     arch_list: List[str] = []
     if cuda_files or cuda_wrappers:
         if is_rocm:
             arch_list = _rocm_arch_list()
+        elif is_musa:
+            arch_list = _musa_arch_list()
         else:
             from freetoken.kernel._toolchain import check_nvcc_matches_torch
 
@@ -402,6 +442,10 @@ def load_jit(
         cuda_cflags = _hip_cflags(extra_cuda_cflags, arch_list)
         runtime_ldflags = _rocm_link_flags()
         arch_list_env = ROCM_ARCH_LIST_ENV
+    elif is_musa:
+        cuda_cflags = _musa_cflags(extra_cuda_cflags)
+        runtime_ldflags = []
+        arch_list_env = MUSA_ARCH_LIST_ENV
     else:
         cuda_cflags = _cuda_cflags(extra_cuda_cflags, arch_list)
         runtime_ldflags = []

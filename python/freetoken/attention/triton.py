@@ -230,7 +230,7 @@ class TritonAttentionBackend(BaseAttnBackend):
         cached_lens = [req.cached_len for req in reqs]
         num_query_tokens = sum(seqlens_q)
         is_decode = max(seqlens_q) == 1
-        CPU_KWARGS = {"device": "cpu", "dtype": torch.int32, "pin_memory": device.type == "cuda"}
+        CPU_KWARGS = {"device": "cpu", "dtype": torch.int32, "pin_memory": device.type in ("cuda", "musa")}
         prefix_lens = torch.tensor(cached_lens, **CPU_KWARGS).to(device, non_blocking=True)
 
         indptr = torch.tensor([0] + seqlens_k, **CPU_KWARGS).cumsum_(0).to(device, non_blocking=True)

@@ -72,7 +72,7 @@ def _per_row_scale(scale: torch.Tensor, rows: int) -> torch.Tensor:
 def _dequant_nvfp4(weight: torch.Tensor, weight_scale: torch.Tensor, weight_global: torch.Tensor) -> torch.Tensor:
     """Packed NVFP4 -> bf16 on CUDA (the kernel is GPU-only, the converter reads on CPU), returned on the caller's device."""
     device = weight.device
-    if device.type != "cuda":
+    if device.type not in ("cuda", "musa"):
         weight, weight_scale, weight_global = (t.to("cuda") for t in (weight, weight_scale, weight_global))
     slots = torch.zeros(1, dtype=torch.int32, device=weight.device)
     out = dequant_nvfp4(

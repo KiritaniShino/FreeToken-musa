@@ -22,6 +22,13 @@ def is_rocm() -> bool:
 
 
 @functools.cache
+def is_musa() -> bool:
+    """True when torch is built for MUSA (Moore Threads GPUs)."""
+    import torch
+    return getattr(torch.version, "musa", None) is not None
+
+
+@functools.cache
 def get_rocm_gfx_arch() -> str | None:
     """Return the current AMD GPU target (for example ``gfx1201``).
 

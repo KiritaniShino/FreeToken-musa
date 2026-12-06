@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 import torch
 
 from .utils import load_jit
+from freetoken.utils.torch_utils import stream_handle
 
 if TYPE_CHECKING:
     from tvm_ffi import Module
@@ -35,7 +36,7 @@ def _probe(fn) -> None:
         torch.tensor([dst.data_ptr()]),
         torch.tensor([src.data_ptr()]),
         torch.tensor([16]),
-        stream.cuda_stream,
+        stream_handle(stream),
     )
     stream.synchronize()
     if not torch.equal(dst.cpu(), src):

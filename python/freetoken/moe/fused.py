@@ -44,6 +44,57 @@ def fused_topk(
     return fused_topk_softmax(gating_output, topk, renormalize, num_token_non_padded)
 
 
+def _torch_moe_align_block_size(
+    topk_ids: torch.Tensor, block_size: int, num_experts: int
+) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """MUSA fallback for moe_align_block_size (triton's tl.histogram crashes on warp 128).
+
+    Same contract as the Triton/CUDA paths (fused.py): effective_E = num_experts + 1,
+    token ids padded per expert to a multiple of block_size, sorted by expert, sentinel
+    ``numel`` for unwritten slots. Within an expert the order is the flattened token order.
+    """
+    effective_E = num_experts + 1
+    numel = topk_ids.numel()
+    dev = topk_ids.device
+    if numel < num_experts + 1:
+        max_num_tokens_padded = numel * block_size
+    else:
+        max_num_tokens_padded = numel + (num_experts + 1) * (block_size - 1)
+    sorted_token_ids = torch.empty((max_num_tokens_padded,), dtype=torch.int32, device=dev)
+    max_num_m_blocks = div_ceil(max_num_tokens_padded, block_size)
+    expert_ids = torch.empty((max_num_m_blocks,), dtype=torch.int32, device=dev)
+    num_tokens_post_pad = torch.empty((1,), dtype=torch.int32, device=dev)
+
+    flat = topk_ids.reshape(-1)
+    valid = (flat >= 0) & (flat < effective_E)
+    ve = flat[valid]  # valid expert ids, in flattened order
+    counts = torch.bincount(ve.long(), minlength=effective_E)
+    nblk = (counts + block_size - 1) // block_size
+    excl_blk = torch.cumsum(nblk, 0) - nblk
+    npp = int(nblk.sum()) * block_size
+    num_tokens_post_pad[0] = npp
+    sorted_token_ids.fill_(numel)
+
+    # real tokens sorted by expert; stable keeps the flattened order within an expert
+    perm = torch.argsort(ve, stable=True)
+    vv = torch.nonzero(valid, as_tuple=False).squeeze(-1)
+    tok = vv[perm].to(torch.int32)
+    expert = ve[perm]
+    idx = torch.arange(ve.numel(), device=dev)
+    real_before = torch.cumsum(counts, 0) - counts
+    within = idx - real_before[expert]
+    pos = excl_blk[expert] * block_size + within
+    sorted_token_ids[pos] = tok
+
+    n_m_blocks = int(nblk.sum())
+    expert_ids.fill_(effective_E - 1)  # spare expert for unused blocks
+    if n_m_blocks:
+        expert_ids[:n_m_blocks] = torch.repeat_interleave(
+            torch.arange(effective_E, device=dev), nblk
+        )
+    return sorted_token_ids, expert_ids, num_tokens_post_pad
+
+
 def moe_align_block_size(
     topk_ids: torch.Tensor, block_size: int, num_experts: int
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -96,6 +147,10 @@ def moe_align_block_size(
             from freetoken.kernel import moe_align_block_size_triton
 
             return moe_align_block_size_triton(topk_ids, block_size, num_experts)
+
+    if getattr(torch.version, "musa", None) is not None:
+        # triton 3.2's tl.histogram only supports 32/64-wide warps (MUSA's is 128)
+        return _torch_moe_align_block_size(topk_ids, block_size, num_experts)
 
     if not is_sgl_kernel_installed():
         from freetoken.kernel.triton.moe_align import (

@@ -133,7 +133,7 @@ class MLAKVCache(BaseKVCachePool):
         callers re-derive views per forward, same contract as MHAKVCache.rebuild)."""
         self._kv_buffer = None
         self._scale_buffer = None
-        if self._device.type == "cuda":
+        if self._device.type in ("cuda", "musa"):
             torch.cuda.synchronize(self._device)
             torch.cuda.empty_cache()
         self._alloc(num_pages)

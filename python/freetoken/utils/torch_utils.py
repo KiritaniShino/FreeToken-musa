@@ -20,8 +20,28 @@ def torch_dtype(dtype: torch.dtype):
         torch.set_default_dtype(old_dtype)
 
 
+def is_musa() -> bool:
+    """True when this torch build targets MUSA (Moore Threads GPUs)."""
+    import torch
+
+    return getattr(torch.version, "musa", None) is not None
+
+
+def stream_handle(stream: "torch.cuda.Stream") -> int:
+    """Raw stream handle: torch_musa streams expose musa_stream, CUDA ones cuda_stream."""
+    handle = getattr(stream, "musa_stream", None)
+    return handle if handle is not None else stream.cuda_stream
+
+
 def nvtx_annotate(name: str, layer_id_field: str | None = None):
-    import torch.cuda.nvtx as nvtx
+    try:
+        import torch.cuda.nvtx as nvtx
+    except ImportError:
+        # torch_musa exposes no torch.cuda.nvtx; keep the annotation a no-op
+        def identity(fn):
+            return fn
+
+        return identity
 
     def decorator(fn):
         @functools.wraps(fn)

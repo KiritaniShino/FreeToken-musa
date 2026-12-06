@@ -5,7 +5,7 @@ import math
 import torch
 import triton
 import triton.language as tl
-from triton.language import target_info
+from freetoken.kernel.triton.target_info_compat import target_info
 
 from freetoken.kernel.triton.e4m3_compat import (
     e4m3_f32_to_u8,

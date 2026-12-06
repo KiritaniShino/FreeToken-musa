@@ -293,8 +293,8 @@ def rope_cos_sin_table(
     rope_map = dict(rope_scaling) if rope_scaling is not None else None
     proportional = rope_map is not None and rope_map["rope_type"] == "proportional"
     device = torch.get_default_device()
-    if device.type == "cuda" and device.index is None:
-        device = torch.device("cuda", torch.cuda.current_device())
+    if device.type in ("cuda", "musa") and device.index is None:
+        device = torch.device(device.type, torch.cuda.current_device())
     return _cos_sin_table(
         head_size if proportional else rotary_dim,
         rotary_dim,

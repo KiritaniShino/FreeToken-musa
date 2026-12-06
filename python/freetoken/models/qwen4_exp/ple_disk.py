@@ -366,7 +366,12 @@ class DiskRowTable:
         dev[:nbytes].copy_(pinned[:nbytes], non_blocking=True)
         if not capturing:
             self._eager_read[self._eager_slot].record(stream)
-        if self._row_dtype is not None:
+        if self._row_dtype is torch.float8_e4m3fn:
+            # torch's fp8 cast is broken on MUSA (muDNN rejects e4m3 on mp_22)
+            from freetoken.kernel.triton.ple import e4m3_u8_to_dtype
+
+            values = e4m3_u8_to_dtype(dev[:nbytes], nbytes, self.dtype)
+        elif self._row_dtype is not None:
             # copy=True: rows already in self.dtype must not alias the staging buffer the next fill reuses
             values = dev[:nbytes].view(self._row_dtype).to(self.dtype, copy=True)
         else:

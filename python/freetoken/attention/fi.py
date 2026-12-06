@@ -104,7 +104,7 @@ class FlashInferBackend(BaseAttnBackend):
         kv_local = div_even(config.num_kv_heads, tp_size, allow_replicate=True)
         sm_count = (
             torch.cuda.get_device_properties(self.device).multi_processor_count
-            if self.device.type == "cuda"
+            if self.device.type in ("cuda", "musa")
             else 128
         )
         cta_tile_q = 64 if config.head_dim >= 256 else 128

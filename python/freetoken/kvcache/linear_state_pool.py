@@ -160,7 +160,7 @@ class LinearStatePool:
         self.conv_states = None
         self.recurrent_states = None
         self.slot_states = {}
-        if device.type == "cuda":
+        if device.type in ("cuda", "musa"):
             torch.cuda.synchronize(device)
             torch.cuda.empty_cache()
         self.conv_states = torch.zeros(
@@ -248,7 +248,7 @@ class LinearStatePool:
         """Advance live slot slots[i] over verify row i's first counts[i] tokens."""
         self.verify_scratch.commit(self, slots, counts)
         if slots and self._verify_handlers:
-            index = torch.tensor([slots, counts], dtype=torch.int64, pin_memory=self._device.type == "cuda")
+            index = torch.tensor([slots, counts], dtype=torch.int64, pin_memory=self._device.type in ("cuda", "musa"))
             index = index.to(self._device, non_blocking=True)
             for handler in self._verify_handlers.values():
                 handler.commit(self, *index)

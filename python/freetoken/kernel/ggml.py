@@ -30,6 +30,8 @@ def load_module(build_directory: str | None = None) -> Module:
     ]
     if _is_rocm():
         flags = ["-ffast-math", "-DGGML_USE_HIP"]
+    elif getattr(torch.version, "musa", None) is not None:
+        flags = ["-ffast-math", "-DGGML_USE_MUSA"]
     else:
         # a multi-arch kernel-cache build is ~6x smaller with compressed SASS
         flags = ["-use_fast_math", "--extended-lambda", "--compress-mode=size"]

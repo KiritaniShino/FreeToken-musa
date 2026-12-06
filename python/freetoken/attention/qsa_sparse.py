@@ -60,6 +60,12 @@ def _resolve_block_topk() -> Callable | None:
     if os.getenv(TORCH_TOPK_ENV, "0") == "1":
         logger.info(f"qsa_sparse block top-k: torch.topk ({TORCH_TOPK_ENV}=1)")
         return None
+    import torch
+
+    if getattr(torch.version, "musa", None) is not None:
+        # MUSA's triton histogram only supports 32/64-wide warps (MUSA's is 128)
+        logger.info("qsa_sparse block top-k: torch.topk (tl.histogram unsupported on MUSA)")
+        return None
     try:
         from freetoken.kernel.triton.qsa import qsa_block_topk
     except Exception as exc:

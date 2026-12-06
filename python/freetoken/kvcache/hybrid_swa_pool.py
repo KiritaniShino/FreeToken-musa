@@ -410,7 +410,7 @@ class HybridSWAKVCache(BaseKVCachePool):
         self._storages = {}
         assert len(num_state_rows) == len(self.window_states), "one row count per window state"
         self._state_tiers = []
-        if self._device.type == "cuda":
+        if self._device.type in ("cuda", "musa"):
             torch.cuda.synchronize(self._device)
             torch.cuda.empty_cache()
         self.full_kv_pool = self._alloc_group(full_geom, outer_size=num_full_pages, inner_size=page_size, kv_format=self.kv_format)

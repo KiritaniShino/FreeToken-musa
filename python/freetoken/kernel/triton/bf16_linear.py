@@ -16,7 +16,9 @@ import torch.nn.functional as F
 import triton
 import triton.language as tl
 
+from freetoken.kernel.triton.gdc_compat import gdc_wait, gdc_launch_dependents
 from freetoken.utils.arch import is_rocm, is_sm90_supported
+from freetoken.utils.torch_utils import stream_handle
 
 # row limits from cold-L2 timings against cuBLAS on sm_86, sm_89 and sm_120 at M = 1..128, on real model shapes
 LINEAR_MAX_M = 128
@@ -107,7 +109,7 @@ def bf16_linear_kernel(
     """Program `(n, bm, s)` computes column tile `n` of row block `bm % M_BLOCKS` of batch `bm // M_BLOCKS` over K range `s`.
     With `SPLIT > 1` it writes fp32 partials to `P` `[SPLIT, B * M_BLOCKS, MP, N]`; the last of the tile's programs to finish (counted in `C`, reset to 0 after) sums them in split order, so results are deterministic."""
     if USE_PDL:
-        tl.extra.cuda.gdc_wait()
+        gdc_wait()
     pid_n = tl.program_id(0)
     bm = tl.program_id(1)
     s = tl.program_id(2)
@@ -155,7 +157,7 @@ def bf16_linear_kernel(
             (rows[:, None] < M) & (cols[None, :] < N),
         )
     if USE_PDL:
-        tl.extra.cuda.gdc_launch_dependents()
+        gdc_launch_dependents()
 
 
 class SplitKConfig(NamedTuple):
@@ -196,7 +198,7 @@ counters_zeroed_by_replay: set[tuple[int, int]] = set()
 
 def split_k_counter(device: torch.device) -> torch.Tensor:
     """Split-K tile counters of the current stream; every launch leaves them zeroed."""
-    key = (device.index, torch.cuda.current_stream(device).cuda_stream)
+    key = (device.index, stream_handle(torch.cuda.current_stream(device)))
     counter = split_k_counters.get(key)
     capturing = torch.cuda.is_current_stream_capturing()
     if counter is None:
@@ -306,8 +308,8 @@ def bf16_qkv_linear_kernel(
     USE_PDL: tl.constexpr,
 ):
     if USE_PDL:
-        tl.extra.cuda.gdc_wait()
-        tl.extra.cuda.gdc_launch_dependents()
+        gdc_wait()
+        gdc_launch_dependents()
     pid = tl.program_id(0).to(tl.int64)
     col0 = pid * BN
     cols = col0 + tl.arange(0, BN)

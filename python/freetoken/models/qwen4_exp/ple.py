@@ -83,7 +83,12 @@ class GpuResidentTable:
         )
 
     def lookup(self, row_ids: torch.Tensor, out: torch.Tensor | None = None) -> torch.Tensor:
-        rows = self.weight.index_select(0, row_ids.reshape(-1)).to(self.dtype)
+        weight = self.weight
+        if weight.dtype == torch.float8_e4m3fn and weight.device.type == "musa":
+            # S4000 has no fp8 index_select and its GPU fp8 cast is wrong; the
+            # oracle table is small, so convert on the CPU and bring it back
+            weight = weight.cpu().to(self.dtype).to(weight.device)
+        rows = weight.index_select(0, row_ids.reshape(-1)).to(self.dtype)
         if self.scale != 1.0:
             rows = rows * self.scale
         rows = rows.view(*row_ids.shape[:-1], -1)

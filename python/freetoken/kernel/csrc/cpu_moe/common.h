@@ -19,6 +19,15 @@
 // Each SIMD kernel is compiled for its own ISA and picked at runtime (pick_isa), so the build sets no global -march.
 #define CPU_MOE_TARGET(...) __attribute__((target(__VA_ARGS__)))
 
+// clang (including the MUSA toolchain's host pass) rejects several GCC feature
+// strings in __builtin_cpu_supports; report them unavailable so the scalar path
+// handles the dispatch. GCC keeps the real detection.
+#if defined(__clang__)
+#define FREETOKEN_CPU_SUPPORTS(feature) (false)
+#else
+#define FREETOKEN_CPU_SUPPORTS(feature) FREETOKEN_CPU_SUPPORTS(feature)
+#endif
+
 #if CPU_MOE_X86 && ((defined(__GNUC__) && __GNUC__ >= 10) || defined(__clang__))
 #define CPU_MOE_HAS_AVX512BF16 1
 #define CPU_MOE_HAS_AVX512VNNI 1
@@ -138,10 +147,10 @@ inline IsaTier pick_isa() {
 #if CPU_MOE_X86
   if (getenv("FREETOKEN_CPU_MOE_SCALAR")) return ISA_SCALAR;
   IsaTier best = ISA_SCALAR;
-  if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma")) best = ISA_AVX2;
-  if (best >= ISA_AVX2 && __builtin_cpu_supports("avx512f")) best = ISA_AVX512;
+  if (FREETOKEN_CPU_SUPPORTS("avx2") && FREETOKEN_CPU_SUPPORTS("fma")) best = ISA_AVX2;
+  if (best >= ISA_AVX2 && FREETOKEN_CPU_SUPPORTS("avx512f")) best = ISA_AVX512;
 #ifdef CPU_MOE_HAS_AVX512BF16
-  if (best >= ISA_AVX512 && __builtin_cpu_supports("avx512bf16")) best = ISA_AVX512BF16;
+  if (best >= ISA_AVX512 && FREETOKEN_CPU_SUPPORTS("avx512bf16")) best = ISA_AVX512BF16;
 #endif
   if (const char* f = getenv("FREETOKEN_CPU_MOE_ISA")) {
     IsaTier want = best;
@@ -175,7 +184,7 @@ inline bool cpu_has_avxvnni() {
 #if CPU_MOE_X86
   const char* no = getenv("FREETOKEN_CPU_MOE_NO_VNNI");
   if (no && no[0] && no[0] != '0') return false;  // ignore unset/empty/"0"
-  return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("avxvnni");
+  return FREETOKEN_CPU_SUPPORTS("avx2") && FREETOKEN_CPU_SUPPORTS("avxvnni");
 #else
   return false;
 #endif
@@ -192,7 +201,7 @@ inline bool cpu_has_avx512vnni() {
   if (no && no[0] && no[0] != '0') return false;
   const char* no_vnni = getenv("FREETOKEN_CPU_MOE_NO_VNNI");
   if (no_vnni && no_vnni[0] && no_vnni[0] != '0') return false;
-  return __builtin_cpu_supports("avx512vnni");
+  return FREETOKEN_CPU_SUPPORTS("avx512vnni");
 #else
   return false;
 #endif

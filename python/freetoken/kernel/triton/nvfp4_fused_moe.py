@@ -28,8 +28,8 @@ import functools
 import torch
 import triton
 import triton.language as tl
-from triton.language import target_info
-from triton.runtime.jit import constexpr_function
+from freetoken.kernel.triton.constexpr_compat import constexpr_function
+from freetoken.kernel.triton.target_info_compat import target_info
 
 from freetoken.kernel.triton.e4m3_compat import e4m3_native_cx, e4m3_u8_to_f32
 from freetoken.kernel.triton.nvfp4_linear import _nvfp4_pair_f32
@@ -308,12 +308,19 @@ def _bf16x2_mul_native():
 
 @triton.jit
 def _bf16x2_scale(w, s2):
-    if _bf16x2_mul_native():
-        return tl.inline_asm_elementwise("mul.rn.bf16x2 $0, $1, $2;", "=r,r,r", [w, s2], tl.uint32, True, 1)
-    else:
+    if target_info.is_cuda():
+        if _bf16x2_mul_native():
+            return tl.inline_asm_elementwise("mul.rn.bf16x2 $0, $1, $2;", "=r,r,r", [w, s2], tl.uint32, True, 1)
         # mul.bf16x2 is sm_90+; fma with a -0.0 addend gives the same product
         return tl.inline_asm_elementwise("{ .reg .b32 z; mov.b32 z, 0x80008000; fma.rn.bf16x2 $0, $1, $2, z; }",
                                          "=r,r,r", [w, s2], tl.uint32, True, 1)
+    # no bf16x2 HW op on MUSA: scale each half in software
+    lo = (w & 0xFFFF).to(tl.uint16).to(tl.bfloat16, bitcast=True)
+    hi = ((w >> 16) & 0xFFFF).to(tl.uint16).to(tl.bfloat16, bitcast=True)
+    slo = (s2 & 0xFFFF).to(tl.uint16).to(tl.bfloat16, bitcast=True)
+    shi = ((s2 >> 16) & 0xFFFF).to(tl.uint16).to(tl.bfloat16, bitcast=True)
+    return ((lo * slo).to(tl.uint16, bitcast=True) |
+            ((hi * shi).to(tl.uint16, bitcast=True).to(tl.uint32) << 16))
 
 
 @triton.jit
@@ -421,7 +428,7 @@ def _prefill_nvfp4_moe_kernel(
         p_ptrs = packed_ptr + slot * stride_pe + offs_bn[:, None] * stride_pn + offs_kw[None, :] * stride_pkb
     else:
         p_ptrs = packed_ptr + slot * stride_pe + offs_bn[:, None] * stride_pn + offs_kb[None, :] * stride_pkb
-    tl.static_assert(not SCALE_WORDS or (WORDS and not USE_TMA and BLOCK_SIZE_KB >= 32))
+    tl.static_assert(not SCALE_WORDS or ((WORDS and not USE_TMA) and BLOCK_SIZE_KB >= 32))
     SW: tl.constexpr = BLOCK_SIZE_KB // 32
     if SCALE_WORDS:
         offs_sw = tl.arange(0, SW)

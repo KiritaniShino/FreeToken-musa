@@ -15,6 +15,7 @@ import triton
 import triton.language as tl
 
 from freetoken.kernel.triton.e4m3_compat import e4m3_f32_to_u8, e4m3_native_cx, f32_to_e4m3, round_e4m3
+from freetoken.kernel.triton.gdc_compat import gdc_wait, gdc_launch_dependents
 from freetoken.kernel.triton.inkling2 import _DECODE_MIN_BLOCK_KV, _clip_rows, decode_bias_width, decode_row_span
 from freetoken.kvcache.format import KVFormat
 from freetoken.utils.arch import is_sm90_supported
@@ -104,8 +105,8 @@ def kv_conv_program(
     if SWA:
         kv_slot = tl.load(swa_map_ptr + kv_slot, mask=mask_t, other=0).to(tl.int64)
     if launch_pdl:
-        tl.extra.cuda.gdc_wait()
-        tl.extra.cuda.gdc_launch_dependents()
+        gdc_wait()
+        gdc_launch_dependents()
 
     mask = mask_t[:, None]
     x_raw = tl.load(x_ptr + offs_t[:, None] * stride_x + offs_c[None, :], mask=mask, other=0.0)
@@ -234,8 +235,8 @@ def attn_prologue_kernel(
         )
     else:
         if launch_pdl:
-            tl.extra.cuda.gdc_wait()
-            tl.extra.cuda.gdc_launch_dependents()
+            gdc_wait()
+            gdc_launch_dependents()
         if tl.program_id(1) * QR_TOKENS < BT:
             t0 = tl.program_id(0) * BT + tl.program_id(1) * QR_TOKENS
             if kind == 2:

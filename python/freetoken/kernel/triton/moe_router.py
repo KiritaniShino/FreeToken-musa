@@ -16,6 +16,7 @@ import triton
 import triton.language as tl
 from triton.language.extra import libdevice
 
+from freetoken.kernel.triton.gdc_compat import gdc_wait, gdc_launch_dependents
 from freetoken.utils.arch import is_sm90_supported
 
 
@@ -84,7 +85,7 @@ def _router_triton_kernel(
     mask_n = offs_n < N
 
     if launch_pdl:
-        tl.extra.cuda.gdc_wait()
+        gdc_wait()
 
     # offs_m * stride can overflow int32 for large token counts.
     row_ptr = scores_ptr + offs_m[:, None].to(tl.int64) * stride_sm + offs_n[None, :] * stride_sn
@@ -127,7 +128,7 @@ def _router_triton_kernel(
         cur = tl.where(offs_n[None, :] == win_lane, -float("inf"), cur)
 
     if launch_pdl:
-        tl.extra.cuda.gdc_launch_dependents()
+        gdc_launch_dependents()
 
     if RENORMALIZE:
         routed_sum = tl.sum(tl.where(mask_k[None, :], selected_vals, 0.0), axis=1)[:, None]

@@ -29,6 +29,32 @@ def _is_rocm() -> bool:
     return getattr(torch.version, "hip", None) is not None
 
 
+def _is_musa() -> bool:
+    import torch
+    return getattr(torch.version, "musa", None) is not None
+
+
+def _musa_paths() -> tuple[list[str], list[str], str]:
+    candidates: list[Path] = []
+    if os.getenv("MUSA_HOME"):
+        candidates.append(Path(os.environ["MUSA_HOME"]))
+    candidates.extend([Path("/usr/local/musa"), Path("/opt/musa")])
+
+    for musa_home in dict.fromkeys(candidates):
+        include_dir = musa_home / "include"
+        if not (include_dir / "musa_runtime.h").exists():
+            continue
+        library_dirs = [str(musa_home / d) for d in ("lib64", "lib") if (musa_home / d).exists()]
+        if library_dirs:
+            return [str(include_dir)], library_dirs, "musart"
+
+    searched = ", ".join(str(path) for path in dict.fromkeys(candidates))
+    raise RuntimeError(
+        "A MUSA SDK with musa_runtime.h and libmusart is required to build on MUSA; "
+        f"searched: {searched}. Set MUSA_HOME to override."
+    )
+
+
 def _rocm_paths() -> tuple[list[str], list[str], str]:
     candidates: list[Path] = []
     if os.getenv("ROCM_HOME"):
@@ -75,6 +101,7 @@ def _cuda_runtime_paths() -> tuple[list[str], list[str]]:
 
 
 IS_ROCM = _is_rocm()
+IS_MUSA = _is_musa()
 
 if IS_ROCM:
     runtime_include_dirs, runtime_library_dirs, runtime_lib = _rocm_paths()
@@ -84,6 +111,13 @@ if IS_ROCM:
     # HIP device sources and would be rejected by the host compiler here.
     extra_compile = ["-O3", "-std=c++20"]
     # Device sources (.cu, built by hipcc); BuildExtension adds the offload architectures.
+    device_compile = ["-O3", "-std=c++20"]
+elif IS_MUSA:
+    runtime_include_dirs, runtime_library_dirs, runtime_lib = _musa_paths()
+    # device sources go through torch_musa's mcc wrapper (it adds -x musa and the
+    # musamapping plugin); only the runtime library name differs from CUDA
+    runtime_link_args = [f"-Wl,-rpath,{runtime_library_dirs[0]}"]
+    extra_compile = ["-O3", "-std=c++20"]
     device_compile = ["-O3", "-std=c++20"]
 else:
     runtime_include_dirs, runtime_library_dirs = _cuda_runtime_paths()

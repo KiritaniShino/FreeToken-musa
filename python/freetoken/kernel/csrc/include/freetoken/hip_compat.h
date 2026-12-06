@@ -15,7 +15,11 @@
 //   gfx1200 — RX 9060 family
 //   gfx1201 — RX 9070 family / Radeon AI PRO R9700
 
-#if defined(__HIP_PLATFORM_AMD__) || defined(USE_ROCM)
+#if defined(__MUSACC__) || defined(USE_MUSA)
+
+#define FREETOKEN_USE_MUSA 1
+
+#elif defined(__HIP_PLATFORM_AMD__) || defined(USE_ROCM)
 
 #define FREETOKEN_USE_ROCM 1
 

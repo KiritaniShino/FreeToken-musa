@@ -12,6 +12,12 @@ namespace host {
 // address, so host-resident tensors are translated where their pointer enters kernel params.
 // Cached once per process: FreeToken pins one CUDA device per process (set at engine launch).
 inline bool host_ptr_identity() {
+#if defined(__MUSACC__)
+    // cudaHostAlloc(Mapped) memory is device-visible at its host VA, but memory that was
+    // mapped afterwards with cudaHostRegister (the default mmap expert banks) gets a
+    // distinct device VA. Identity is not guaranteed, so translate every host pointer.
+    return false;
+#else
     static const bool identity = [] {
         int device = 0;
         if (cudaGetDevice(&device) != cudaSuccess) {
@@ -23,10 +29,15 @@ inline bool host_ptr_identity() {
         return uva == 1 && reg == 1;
     }();
     return identity;
+#endif
 }
 
 inline void* device_alias(void* ptr, DLDevice dev) {
-    if (dev.device_type == kDLCUDA || dev.device_type == kDLROCM || host_ptr_identity()) {
+    if (ptr == nullptr) {
+        return ptr;  // empty placeholder bank: never dereferenced
+    }
+    if (dev.device_type == kDLCUDA || dev.device_type == kDLROCM || dev.device_type == kDLExtDev ||
+        host_ptr_identity()) {
         return ptr;
     }
     void* mapped = nullptr;

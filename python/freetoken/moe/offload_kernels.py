@@ -8,6 +8,10 @@ import triton
 import triton.language as tl
 from flashlib.kernels.slot_cache import lru_ensure
 
+from freetoken.kernel.triton.flashlib_compat import patch_lru_ensure_for_musa
+
+patch_lru_ensure_for_musa()
+
 # Hybrid backend: which of a step's missing experts to fetch (when capped below the miss
 # count). "recency" (default) fetches the experts most-recently active before this step
 # (LRU on the expert -> prioritizes recurring misses, lowering the steady miss rate);

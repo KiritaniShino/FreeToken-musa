@@ -14,7 +14,10 @@ from typing import Any, Dict, Tuple
 import torch
 import triton
 import triton.language as tl
-from triton.tools.tensor_descriptor import TensorDescriptor
+try:
+    from triton.tools.tensor_descriptor import TensorDescriptor
+except ImportError:  # triton 3.2 (MUSA) has no TMA descriptor module; the TMA path is sm90+
+    TensorDescriptor = None
 
 from freetoken.kernel.backend import is_rocm
 from freetoken.kernel.triton.e4m3_compat import e4m3_kernel_view, e4m3_native
@@ -363,6 +366,8 @@ def prefill_gemm(
             cfg["num_warps"] = _prefill_tuning(a.device.index).long_k_warps
     w_desc = s_desc = None
     if use_tma:
+        if TensorDescriptor is None:
+            raise RuntimeError("the TMA prefill path needs triton.tools.tensor_descriptor")
         rows = packed.shape[0] * N
         box_k = cfg["BLOCK_SIZE_KB"] // 4 if fast == 1 else cfg["BLOCK_SIZE_KB"]
         w_desc = TensorDescriptor.from_tensor(packed.view(rows, packed.shape[2]), [cfg["BLOCK_SIZE_N"], box_k])

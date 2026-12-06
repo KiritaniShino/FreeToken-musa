@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, List
 
@@ -107,7 +108,9 @@ class Sampler:
 
     @nvtx_annotate("Sampler")
     def sample(self, logits: torch.Tensor, args: BatchSamplingArgs) -> torch.Tensor:
-        with torch.cuda.nvtx.range("Sampler"):
+        # torch_musa has no torch.cuda.nvtx; the decorator above is a no-op there too
+        nvtx = getattr(torch.cuda, "nvtx", None)
+        with nvtx.range("Sampler") if nvtx is not None else nullcontext():
             if args.penalties:
                 logits = logits.float().clone()
                 for row, counts, presence, frequency in args.penalties:

@@ -27,6 +27,7 @@ _SMALL_BANK_FEAT_BYTES = 256 * 1024
 
 from freetoken.kernel.fast_index_copy import default_blocks_per_bank
 from freetoken.utils import init_logger
+from freetoken.utils.torch_utils import stream_handle
 
 if TYPE_CHECKING:
     from freetoken.moe.offload_kernels import HybridRoutes
@@ -581,7 +582,13 @@ class OffloadMoeCache:
                 self.bank_caches[name] = torch.zeros(self._bank_bytes(k, self.pool_sizes), dtype=torch.uint8, device=self.device)
             else:
                 dtype, shape = self.layouts[0][k]
-                self.bank_caches[name] = torch.zeros((self.cache_size, *shape), dtype=dtype, device=self.device)
+                if dtype is torch.float8_e4m3fn:
+                    # MUSA's muDNN Fill rejects e4m3; allocate bytes and zero those
+                    cache = torch.empty((self.cache_size, *shape), dtype=torch.uint8, device=self.device)
+                    cache.zero_()
+                    self.bank_caches[name] = cache.view(torch.float8_e4m3fn)
+                else:
+                    self.bank_caches[name] = torch.zeros((self.cache_size, *shape), dtype=dtype, device=self.device)
         self.banks = [(self.bank_sources[n], self.bank_caches[n]) for n in self.bank_schema]
 
     def _build_copy_plan(self) -> None:
@@ -728,7 +735,7 @@ class OffloadMoeCache:
         self._stage_tails = []
         self.cache_size = cache_size
         self.pool_sizes = sizes
-        if self.device.type == "cuda":
+        if self.device.type in ("cuda", "musa"):
             torch.cuda.synchronize(self.device)
             torch.cuda.empty_cache()
         # 3. Reallocate the slot cache from the retained host sources.
@@ -840,12 +847,12 @@ class OffloadMoeCache:
         self._prefill_buffer_released = [True, True]
         self._prefill_buffer_has_release_event = [False, False]
         # the double buffers are the staging views (_slice_pools), on top of the first pools' slots
-        if self.device.type == "cuda":
+        if self.device.type in ("cuda", "musa"):
             self.prefill_copy_stream = torch.cuda.Stream(device=self.device)
             self.prefill_ready_events = [torch.cuda.Event() for _ in range(2)]
             self.prefill_release_events = [torch.cuda.Event() for _ in range(2)]
             self.prefill_begin_event = torch.cuda.Event()
-        if self.prefill_hit_d2d and self.device.type == "cuda":
+        if self.prefill_hit_d2d and self.device.type in ("cuda", "musa"):
             self._prefill_slot_snapshot = torch.empty(
                 (self.num_layers, self.num_experts), dtype=torch.int32, pin_memory=True
             )
@@ -1067,7 +1074,7 @@ class OffloadMoeCache:
                     torch.tensor(dst, dtype=torch.int64),
                     torch.tensor(src, dtype=torch.int64),
                     torch.tensor(nbytes, dtype=torch.int64),
-                    torch.cuda.current_stream(self.device).cuda_stream,
+                    stream_handle(torch.cuda.current_stream(self.device)),
                 )
             self.prefill_ready_events[buffer_id].record(self.prefill_copy_stream)
 

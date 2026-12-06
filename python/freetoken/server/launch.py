@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import faulthandler
 import logging
 import multiprocessing as mp
 import os
+import signal
 import sys
 from dataclasses import replace
 from typing import TYPE_CHECKING
@@ -75,6 +77,10 @@ def _run_scheduler(args: ServerArgs, ack_queue: mp.Queue[str]) -> None:
         set_progress_sink(
             lambda desc, done, total: ack_queue.put(("progress", desc, done, total))
         )
+
+    # MUSA bring-up aid: SIGUSR1 dumps the scheduler's Python stack (handy when a
+    # kernel deadlocks and the process burns CPU silently). Harmless elsewhere.
+    faulthandler.register(signal.SIGUSR1, all_threads=True)
 
     with torch.inference_mode():
         try:

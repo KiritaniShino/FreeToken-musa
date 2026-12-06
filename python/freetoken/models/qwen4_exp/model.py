@@ -15,6 +15,7 @@ immediate combine::
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING, List
 
 import torch
@@ -126,6 +127,8 @@ class Qwen4ExpModel(BaseOP):
         wanted = features.wanted_layers if features is not None else ()
         for i, layer in enumerate(self.layers.op_list):
             hidden = layer.forward(hidden, batch)
+            if os.getenv("MUSA_SYNC_EACH_LAYER", "0") == "1":
+                torch.cuda.synchronize()  # localize the first MUSA-invalid kernel during bring-up
             if i in wanted:
                 features.layer_output(i, hidden, num_streams=self.hc_count)
         if meta is not None and meta.is_verify:

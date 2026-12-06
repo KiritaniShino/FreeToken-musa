@@ -16,6 +16,7 @@ import torch
 
 from freetoken.kernel import _row_store
 from freetoken.kernel.pinned import alloc_pinned_tensor
+from freetoken.utils.torch_utils import stream_handle
 
 RowStore = _row_store.RowStore
 PleStore = _row_store.PleStore
@@ -41,8 +42,8 @@ def probe_wait_sync(mode: str, device: torch.device) -> bool:
         scratch.zero_()
         stream = torch.cuda.current_stream(device)
         ok = (
-            _row_store.memop_write(stream.cuda_stream, scratch.data_ptr(), 7) == 0
-            and _row_store.memop_wait_geq(stream.cuda_stream, scratch.data_ptr(), 7) == 0
+            _row_store.memop_write(stream_handle(stream), scratch.data_ptr(), 7) == 0
+            and _row_store.memop_wait_geq(stream_handle(stream), scratch.data_ptr(), 7) == 0
         )
         if ok:
             stream.synchronize()
@@ -54,7 +55,7 @@ def probe_wait_sync(mode: str, device: torch.device) -> bool:
 
 def wait_reset(stream: torch.cuda.Stream, flag: torch.Tensor) -> None:
     """Enqueue WAIT(flag >= 1) then flag := 0 on ``stream`` (capturable)."""
-    _row_store.memop_wait_reset(stream.cuda_stream, flag.data_ptr())
+    _row_store.memop_wait_reset(stream_handle(stream), flag.data_ptr())
 
 
 def signal(flag: torch.Tensor) -> None:

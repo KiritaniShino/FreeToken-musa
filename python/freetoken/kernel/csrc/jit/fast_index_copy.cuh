@@ -21,7 +21,7 @@ struct device_vec {
 
 namespace details {
 
-#if FREETOKEN_USE_ROCM
+#if FREETOKEN_USE_ROCM || FREETOKEN_USE_MUSA
 // Use native Clang vector types so each __builtin_nontemporal_load/store
 // maps to one vectorized 8B/16B global memory instruction.
 using native_uint2 = uint32_t __attribute__((ext_vector_type(2)));
@@ -44,6 +44,8 @@ inline constexpr auto get_mem_package() {
 __always_inline __device__ auto load_nc(const uint1* __restrict__ src) -> uint1 {
 #if FREETOKEN_USE_ROCM
     return uint1{__builtin_nontemporal_load(&src->x)};
+#elif FREETOKEN_USE_MUSA
+    return uint1{__builtin_nontemporal_load(&src->x)};
 #else
     uint32_t tmp;
     asm volatile("ld.global.L1::no_allocate.b32 %0,[%1];" : "=r"(tmp) : "l"(src));
@@ -53,6 +55,9 @@ __always_inline __device__ auto load_nc(const uint1* __restrict__ src) -> uint1 
 
 __always_inline __device__ auto load_nc(const uint2* __restrict__ src) -> uint2 {
 #if FREETOKEN_USE_ROCM
+    const auto value = __builtin_nontemporal_load(reinterpret_cast<const native_uint2*>(src));
+    return __builtin_bit_cast(uint2, value);
+#elif FREETOKEN_USE_MUSA
     const auto value = __builtin_nontemporal_load(reinterpret_cast<const native_uint2*>(src));
     return __builtin_bit_cast(uint2, value);
 #else
@@ -66,6 +71,9 @@ __always_inline __device__ auto load_nc(const uint4* __restrict__ src) -> uint4 
 #if FREETOKEN_USE_ROCM
     const auto value = __builtin_nontemporal_load(reinterpret_cast<const native_uint4*>(src));
     return __builtin_bit_cast(uint4, value);
+#elif FREETOKEN_USE_MUSA
+    const auto value = __builtin_nontemporal_load(reinterpret_cast<const native_uint4*>(src));
+    return __builtin_bit_cast(uint4, value);
 #else
     uint32_t tmp0, tmp1, tmp2, tmp3;
     asm volatile("ld.global.L1::no_allocate.v4.b32 {%0,%1,%2,%3},[%4];" : "=r"(tmp0), "=r"(tmp1), "=r"(tmp2), "=r"(tmp3) : "l"(src));
@@ -75,6 +83,8 @@ __always_inline __device__ auto load_nc(const uint4* __restrict__ src) -> uint4 
 
 __always_inline __device__ void store_nc(uint1* __restrict__ dst, const uint1& value) {
 #if FREETOKEN_USE_ROCM
+    __builtin_nontemporal_store(value.x, &dst->x);
+#elif FREETOKEN_USE_MUSA
     __builtin_nontemporal_store(value.x, &dst->x);
 #else
     uint32_t tmp = value.x;
@@ -86,6 +96,9 @@ __always_inline __device__ void store_nc(uint2* __restrict__ dst, const uint2& v
 #if FREETOKEN_USE_ROCM
     __builtin_nontemporal_store(
         __builtin_bit_cast(native_uint2, value), reinterpret_cast<native_uint2*>(dst));
+#elif FREETOKEN_USE_MUSA
+    __builtin_nontemporal_store(
+        __builtin_bit_cast(native_uint2, value), reinterpret_cast<native_uint2*>(dst));
 #else
     uint32_t tmp0 = value.x;
     uint32_t tmp1 = value.y;
@@ -95,6 +108,9 @@ __always_inline __device__ void store_nc(uint2* __restrict__ dst, const uint2& v
 
 __always_inline __device__ void store_nc(uint4* __restrict__ dst, const uint4& value) {
 #if FREETOKEN_USE_ROCM
+    __builtin_nontemporal_store(
+        __builtin_bit_cast(native_uint4, value), reinterpret_cast<native_uint4*>(dst));
+#elif FREETOKEN_USE_MUSA
     __builtin_nontemporal_store(
         __builtin_bit_cast(native_uint4, value), reinterpret_cast<native_uint4*>(dst));
 #else
@@ -111,7 +127,10 @@ __always_inline __device__ void wait_flag_clear(const int32_t* __restrict__ flag
     auto* flag = reinterpret_cast<int*>(const_cast<int32_t*>(flag_ptr));
     uint32_t sleep_ns = 128;
     while (atomicAdd(flag, 0) > 0) {
-#if !FREETOKEN_USE_ROCM && __CUDA_ARCH__ >= 700
+#if defined(__MUSA_ARCH__)
+        // MUSA clang rejects nanosleep.u32's register constraints; spin instead
+        // (bounded by the CPU finishing the copy; no scheduler yield on MUSA)
+#elif !FREETOKEN_USE_ROCM && (defined(__CUDA_ARCH__) ? (__CUDA_ARCH__ >= 700) : 1)
         __nanosleep(sleep_ns);
 #endif
         sleep_ns = sleep_ns < 2048 ? (sleep_ns << 1) : 2048;
@@ -274,7 +293,7 @@ inline auto get_sync_flag_ptr(
     auto flag_dtype = host::SymbolicDType{};
     host::TensorMatcher({1})
         .with_dtype<int32_t>(flag_dtype)
-        .with_device<kDLCUDA, kDLROCM>(device)
+        .with_device<kDLCUDA, kDLROCM, kDLExtDev>(device)
         .verify(sync_flag);
     return static_cast<int32_t*>(sync_flag.data_ptr());
 }
@@ -349,17 +368,17 @@ struct FastIndexCopyKernel {
 
         TensorMatcher({-1, D})
         .with_dtype(data_dtype)
-        .with_device<kDLCUDA, kDLROCM, kDLCUDAHost, kDLROCMHost, kDLCPU>()
+        .with_device<kDLCUDA, kDLROCM, kDLExtDev, kDLCUDAHost, kDLROCMHost, kDLCPU>()
         .verify(src);
 
         TensorMatcher({-1, D})
         .with_dtype(data_dtype)
-        .with_device<kDLCUDA, kDLROCM, kDLCUDAHost, kDLROCMHost, kDLCPU>()
+        .with_device<kDLCUDA, kDLROCM, kDLExtDev, kDLCUDAHost, kDLROCMHost, kDLCPU>()
         .verify(dst);
 
         TensorMatcher({L})
         .with_dtype<int32_t, int64_t>(indices_dtype)
-        .with_device<kDLCUDA, kDLROCM>(device)
+        .with_device<kDLCUDA, kDLROCM, kDLExtDev>(device)
         .verify(src_indices)
         .verify(dst_indices);
 
@@ -368,7 +387,7 @@ struct FastIndexCopyKernel {
             const auto num_indices_tensor = num_indices.value();
             TensorMatcher({1})
                 .with_dtype<int64_t>(num_indices_dtype)
-                .with_device<kDLCUDA, kDLROCM>(device)
+                .with_device<kDLCUDA, kDLROCM, kDLExtDev>(device)
                 .verify(num_indices_tensor);
 
             num_indices_data_ptr = static_cast<const int64_t*>(num_indices_tensor.data_ptr());
@@ -549,20 +568,20 @@ struct MultiIndexCopyKernel {
         auto indices_dtype = SymbolicDType{};
         auto num_indices_dtype = SymbolicDType{};
 
-        TensorMatcher({B}).with_dtype<int64_t>(ptr_dtype).with_device<kDLCUDA, kDLROCM>(device)
+        TensorMatcher({B}).with_dtype<int64_t>(ptr_dtype).with_device<kDLCUDA, kDLROCM, kDLExtDev>(device)
             .verify(dst_ptrs).verify(src_ptrs).verify(feat_bytes);
-        TensorMatcher({L}).with_dtype<int32_t, int64_t>(indices_dtype).with_device<kDLCUDA, kDLROCM>(device)
+        TensorMatcher({L}).with_dtype<int32_t, int64_t>(indices_dtype).with_device<kDLCUDA, kDLROCM, kDLExtDev>(device)
             .verify(dst_indices);
         const void* src_rows = nullptr;
         if (src_indices.has_value()) {
-            TensorMatcher({L}).with_dtype<int32_t, int64_t>(indices_dtype).with_device<kDLCUDA, kDLROCM>(device)
+            TensorMatcher({L}).with_dtype<int32_t, int64_t>(indices_dtype).with_device<kDLCUDA, kDLROCM, kDLExtDev>(device)
                 .verify(src_indices.value());
             src_rows = src_indices.value().data_ptr();
         }
 
         const int64_t* valid_length = nullptr;
         if (num_indices.has_value()) {
-            TensorMatcher({1}).with_dtype<int64_t>(num_indices_dtype).with_device<kDLCUDA, kDLROCM>(device)
+            TensorMatcher({1}).with_dtype<int64_t>(num_indices_dtype).with_device<kDLCUDA, kDLROCM, kDLExtDev>(device)
                 .verify(num_indices.value());
             valid_length = static_cast<const int64_t*>(num_indices.value().data_ptr());
         }

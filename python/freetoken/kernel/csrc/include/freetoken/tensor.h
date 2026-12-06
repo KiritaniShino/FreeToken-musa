@@ -94,7 +94,14 @@ inline constexpr auto kDeviceStringMap = [] {
           std::pair{DLDeviceType::kDLMAIA, "maia"},
           std::pair{DLDeviceType::kDLTrn, "trn"},
       };
-  constexpr auto max_type = stdr::max(map | stdv::keys);
+  constexpr auto max_type = [](const auto &m) {
+    std::size_t code = 0;
+    for (const auto &entry : m) {
+      const auto c = static_cast<std::size_t>(entry.first);
+      if (c > code) code = c;
+    }
+    return code;
+  }(map);
   auto result = std::array<std::string_view, max_type + 1>{};
   for (const auto &[code, name] : map) {
     result[static_cast<std::size_t>(code)] = name;
@@ -125,7 +132,7 @@ inline auto &operator<<(std::ostream &os, PrintableDevice pd) {
 template <typename T>
 inline auto &operator<<(std::ostream &os, PrintAbleSpan<T> span) {
   os << "[";
-  for (const auto i : stdv::iota(std::size_t{0}, span.data.size())) {
+  for (std::size_t i = 0; i < span.data.size(); ++i) {
     if (i > 0) {
       os << ", ";
     }
@@ -237,8 +244,8 @@ public:
 
 private:
   auto m_check(DLDataType value) const -> bool {
-    return stdr::empty(m_options) ||
-           (stdr::find(m_options, value) != stdr::end(m_options));
+    return m_options.empty() ||
+           (std::find(m_options.begin(), m_options.end(), value) != m_options.end());
   }
 
   std::span<const DLDataType> m_options;
@@ -286,8 +293,8 @@ public:
 
 private:
   auto m_check(DLDevice value) const -> bool {
-    return stdr::empty(m_options) ||
-           (stdr::any_of(m_options, [value](const DLDevice &opt) {
+    return m_options.empty() ||
+           (std::any_of(m_options.begin(), m_options.end(), [value](const DLDevice &opt) {
              // device type must exactly match
              if (opt.device_type != value.device_type)
                return false;
@@ -463,11 +470,11 @@ private:
     const auto dim = static_cast<std::size_t>(view.dim());
     RuntimeCheck(dim == m_shape.size(), "Tensor dimension mismatch: expected ",
                  m_shape.size(), " but got ", dim);
-    for (const auto i : stdv::iota(std::size_t{0}, dim)) {
+    for (std::size_t i = 0; i < dim; ++i) {
       m_shape[i]->verify(view.size(i), "shape", i);
     }
     if (this->m_has_strides()) {
-      for (const auto i : stdv::iota(std::size_t{0}, dim)) {
+      for (std::size_t i = 0; i < dim; ++i) {
         if (view.size(i) != 1 || !m_strides[i]->has_value()) {
           // skip stride check for size 1 dimension
           m_strides[i]->verify(view.stride(i), "stride", i);

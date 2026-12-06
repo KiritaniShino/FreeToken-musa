@@ -91,7 +91,7 @@ class MHAKVCache(BaseKVCachePool):
         self._v_buffer = None
         self._kv_buffer = None
         self._scale_buffer = None
-        if device.type == "cuda":
+        if device.type in ("cuda", "musa"):
             torch.cuda.synchronize(device)
             torch.cuda.empty_cache()
         self._alloc(num_storage_layers, num_pages, page_size, local_kv_heads)

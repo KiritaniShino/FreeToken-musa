@@ -24,6 +24,7 @@ import torch
 
 from freetoken.kernel.pinned import alloc_pinned_tensor
 from freetoken.utils import init_logger
+from freetoken.utils.torch_utils import stream_handle
 
 logger = init_logger(__name__)
 
@@ -256,7 +257,7 @@ class CpuMoeExecutor:
         blocks = {options.get("act_block") for name, _, options in formats if name == "ds_fp4"}
         assert None not in blocks, "ds_fp4 experts need the act_block option, the checkpoint's fp8 activation quant block"
         # the GPU round-trip rewrites the whole input, so only when every layer is ds_fp4 with one block
-        self._gpu_prequant = names == ["ds_fp4"] and len(blocks) == 1 and device.type == "cuda" and _DSFP4_GPU_PREQUANT
+        self._gpu_prequant = names == ["ds_fp4"] and len(blocks) == 1 and device.type in ("cuda", "musa") and _DSFP4_GPU_PREQUANT
         self._act_block = next(iter(blocks)) if self._gpu_prequant else None
         for name, _, options in formats:
             if name == "ds_fp4":
@@ -271,8 +272,8 @@ class CpuMoeExecutor:
         # probe): its coordinator needs a core of its own, which the auto thread sizing
         # below reserves (a coordinator time-slicing against the GEMV workers measurably
         # destabilizes throughput on fully-subscribed boxes).
-        self._flag_sync = _FLAG_SYNC and device.type == "cuda"
-        if self._flag_sync and not _cpu_moe.memops_probe(torch.cuda.current_stream().cuda_stream):
+        self._flag_sync = _FLAG_SYNC and device.type in ("cuda", "musa")
+        if self._flag_sync and not _cpu_moe.memops_probe(stream_handle(torch.cuda.current_stream())):
             logger.info_rank0(
                 "cpu-moe flag handshake unavailable: stream memory operations failed the "
                 "startup probe; using the cudaLaunchHostFunc sync"
@@ -346,7 +347,7 @@ class CpuMoeExecutor:
         self._kernel_io = False
         if self._flag_sync:
             self._ext.start_flag_coordinator(self._coord_core)
-            reason = _cpu_moe.kernel_io_probe(torch.cuda.current_stream().cuda_stream)
+            reason = _cpu_moe.kernel_io_probe(stream_handle(torch.cuda.current_stream()))
             if reason:
                 logger.warning_rank0(f"cpu-moe kernel IO unavailable ({reason}); using D2H/H2D copies around the doorbell")
             else:
@@ -688,7 +689,7 @@ class CpuMoeExecutor:
 
             hidden_states = act_quant_fp8_roundtrip(hidden_states, block=self._act_block)
 
-        stream = torch.cuda.current_stream().cuda_stream
+        stream = stream_handle(torch.cuda.current_stream())
         if self._kernel_io and hidden_states.dtype == torch.bfloat16:
             x = hidden_states.contiguous()
             ids = topk_ids.to(torch.int32).contiguous()
@@ -718,7 +719,7 @@ class CpuMoeExecutor:
         memop on done (set by the CPU coordinator); otherwise a cudaLaunchHostFunc.
         With ``add_to``, return ``add_to`` + the CPU output; the kernel path adds in place into ``add_to``."""
         bs, out, kernel_io = pending
-        stream = torch.cuda.current_stream().cuda_stream
+        stream = stream_handle(torch.cuda.current_stream())
         if self._flag_sync:
             # Front-end WAIT(done >= 1): blocks this stream's later nodes without
             # occupying an SM, so GPU utilization stays truthful during the CPU window.

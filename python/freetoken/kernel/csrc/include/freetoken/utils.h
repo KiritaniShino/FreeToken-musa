@@ -19,13 +19,13 @@
 
 #define consteval constexpr
 
-#include <source_location>
+#include <freetoken/source_location.h>
 
 #undef consteval
 #pragma pop_macro("__cpp_consteval")
 #pragma pop_macro("_NODISCARD")
 #else
-#include <source_location>
+#include <freetoken/source_location.h>
 #endif
 
 #include <dlpack/dlpack.h>

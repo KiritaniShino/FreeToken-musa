@@ -30,8 +30,9 @@ import os
 import torch
 import triton.language as tl
 from triton import jit
-from triton.language import target_info
-from triton.runtime.jit import constexpr_function
+
+from freetoken.kernel.triton.constexpr_compat import constexpr_function
+from freetoken.kernel.triton.target_info_compat import target_info
 
 def _env_force() -> bool:
     return os.environ.get("FREETOKEN_FORCE_E4M3_EMU", "").lower() in ("1", "true", "yes", "on")
@@ -101,7 +102,8 @@ def e4m3_native_cx():
 def e4m3_u8_to_f32(v):
     """Decode e4m3 bits (uint8) to fp32: place exp+mantissa in the fp16 field
     (exact, incl. e4m3 subnormals) and rescale by 2^(15-7). NaN codes -> +-480."""
-    h = ((v & 0x80).to(tl.uint16) << 8) | ((v & 0x7F).to(tl.uint16) << 7)
+    v = v.to(tl.uint32)
+    h = (((v & 0x80) << 8) | ((v & 0x7F) << 7)).to(tl.uint16)
     return h.to(tl.float16, bitcast=True).to(tl.float32) * 256.0
 
 
@@ -110,7 +112,8 @@ def e4m3_u8_to_f16_x128(v):
     """Decode e4m3 bits (uint8) to fp16 pre-scaled by 128 (the nvfp4 GEMM form:
     native is ``.to(tl.float16) * 128``). (val/256) * 2^15 stays in fp16 range
     (max 448*128 = 57344) and is exact (power-of-two scaling)."""
-    h = ((v & 0x80).to(tl.uint16) << 8) | ((v & 0x7F).to(tl.uint16) << 7)
+    v = v.to(tl.uint32)
+    h = (((v & 0x80) << 8) | ((v & 0x7F) << 7)).to(tl.uint16)
     return h.to(tl.float16, bitcast=True) * 32768.0
 
 

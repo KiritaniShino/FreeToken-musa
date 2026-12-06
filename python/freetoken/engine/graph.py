@@ -12,6 +12,7 @@ from freetoken.core import Batch, Req, get_global_ctx
 from freetoken.distributed import get_tp_info
 from freetoken.utils import init_logger, mem_GB
 from freetoken.utils.progress import emit_progress
+from freetoken.utils.torch_utils import stream_handle
 from tqdm import tqdm
 
 if TYPE_CHECKING:
@@ -93,7 +94,12 @@ def get_free_memory(device: torch.device) -> int:
 def _cu_graph_upload():
     if sys.platform != "linux" or torch.version.hip is not None:
         return None
-    fn = ctypes.CDLL("libcuda.so.1").cuGraphUpload
+    if getattr(torch.version, "musa", None) is not None:
+        return None
+    try:
+        fn = ctypes.CDLL("libcuda.so.1").cuGraphUpload
+    except OSError:
+        return None
     fn.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
     fn.restype = ctypes.c_int
     return fn
@@ -107,7 +113,7 @@ def _upload_graph(graph: torch.cuda.CUDAGraph, stream: torch.cuda.Stream) -> Non
     upload = _cu_graph_upload()
     if upload is None:
         return
-    rc = upload(graph.raw_cuda_graph_exec(), stream.cuda_stream)
+    rc = upload(graph.raw_cuda_graph_exec(), stream_handle(stream))
     if rc != 0:
         raise RuntimeError(f"cuGraphUpload failed with CUresult {rc}")
     stream.synchronize()

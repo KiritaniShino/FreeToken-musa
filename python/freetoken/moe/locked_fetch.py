@@ -14,6 +14,7 @@ import os
 import torch
 
 from freetoken.utils import init_logger
+from freetoken.utils.torch_utils import stream_handle
 
 logger = init_logger(__name__)
 
@@ -222,7 +223,7 @@ class LockedLayerFetch:
 
         # the gather reads num_indices rows of the staging, which has max_fetch
         assert cache._pending_fetch_cap == self.max_fetch, (cache._pending_fetch_cap, self.max_fetch)
-        self._ext.publish(torch.cuda.current_stream().cuda_stream, layer_id, cache.num_indices.data_ptr(), cache.src_indices.data_ptr())
+        self._ext.publish(stream_handle(torch.cuda.current_stream()), layer_id, cache.num_indices.data_ptr(), cache.src_indices.data_ptr())
         fast_index_copy_multi_jit(
             cache._copy_dst_ptrs_pool[cache.pool_of_layer[layer_id]],
             self.staging_ptrs,

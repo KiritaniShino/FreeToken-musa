@@ -19,10 +19,11 @@ import torch
 import triton
 import triton.language as tl
 from triton.language.extra import libdevice
-from triton.language.extra.cuda import gdc_wait, gdc_launch_dependents
-from triton.language import target_info
 
-from freetoken.utils.arch import is_rocm, is_sm90_supported
+from freetoken.kernel.triton.gdc_compat import gdc_wait, gdc_launch_dependents
+from freetoken.kernel.triton.target_info_compat import target_info
+
+from freetoken.utils.arch import is_musa, is_rocm, is_sm90_supported
 
 SILU = 0
 GELU = 1
@@ -53,25 +54,25 @@ def _pdl_supported() -> bool:
 
 
 @triton.jit
-def _fast_tanh(x):
-    if target_info.is_hip():
-        return libdevice.tanh(x)
-    # PTX tanh.approx.f32 — single HW op, matches flashinfer math::tanh.
-    return tl.inline_asm_elementwise(
-        "tanh.approx.f32 $0, $1;", "=f,f", [x],
-        dtype=tl.float32, is_pure=True, pack=1,
-    )
+def _fast_tanh(x, CUDA: tl.constexpr):
+    if CUDA:
+        # PTX tanh.approx.f32 — single HW op, matches flashinfer math::tanh.
+        return tl.inline_asm_elementwise(
+            "tanh.approx.f32 $0, $1;", "=f,f", [x],
+            dtype=tl.float32, is_pure=True, pack=1,
+        )
+    return libdevice.tanh(x)
 
 
 @triton.jit
-def _fast_ex2(x):
-    if target_info.is_hip():
-        return libdevice.exp2(x)
-    # PTX ex2.approx.f32 — matches __expf fast path used by flashinfer silu.
-    return tl.inline_asm_elementwise(
-        "ex2.approx.f32 $0, $1;", "=f,f", [x],
-        dtype=tl.float32, is_pure=True, pack=1,
-    )
+def _fast_ex2(x, CUDA: tl.constexpr):
+    if CUDA:
+        # PTX ex2.approx.f32 — matches __expf fast path used by flashinfer silu.
+        return tl.inline_asm_elementwise(
+            "ex2.approx.f32 $0, $1;", "=f,f", [x],
+            dtype=tl.float32, is_pure=True, pack=1,
+        )
+    return libdevice.exp2(x)
 
 
 @triton.jit
@@ -83,6 +84,7 @@ def _act_and_mul_kernel(
     limit,
     ACT: tl.constexpr,
     ENABLE_PDL: tl.constexpr,
+    CUDA: tl.constexpr,
     BLOCK_D: tl.constexpr,
 ):
     # One program handles a contiguous BLOCK_D chunk of one output row.
@@ -104,21 +106,21 @@ def _act_and_mul_kernel(
         gdc_launch_dependents()
 
     if ACT == 0:  # SILU: x / (1 + exp(-x)) via ex2.approx
-        act = gate / (1.0 + _fast_ex2(-gate * _LOG2E))
+        act = gate / (1.0 + _fast_ex2(-gate * _LOG2E, CUDA))
         y = act * up
     elif ACT == 2:  # GELU_TANH via tanh.approx
         inner = 0.7978845608028654 * (gate + 0.044715 * gate * gate * gate)
-        act = 0.5 * gate * (1.0 + _fast_tanh(inner))
+        act = 0.5 * gate * (1.0 + _fast_tanh(inner, CUDA))
         y = act * up
     elif ACT == 3:  # SWIGLUOAI: clamped gate/up, sigmoid(alpha*gate), (up + 1) bias
         gate = tl.minimum(gate, limit)
         up = tl.minimum(tl.maximum(up, -limit), limit)
-        act = gate / (1.0 + _fast_ex2(-gate * alpha * _LOG2E))
+        act = gate / (1.0 + _fast_ex2(-gate * alpha * _LOG2E, CUDA))
         y = act * (up + 1.0)
     elif ACT == 4:  # SWIGLU_CLAMP (GLM-5.3): swigluoai without the (up + 1) bias
         gate = tl.minimum(gate, limit)
         up = tl.minimum(tl.maximum(up, -limit), limit)
-        act = gate / (1.0 + _fast_ex2(-gate * alpha * _LOG2E))
+        act = gate / (1.0 + _fast_ex2(-gate * alpha * _LOG2E, CUDA))
         y = act * up
     elif ACT == 5:  # SOFTCAP_SWIGLU (Inkling 2): alpha / limit are the gate / up softcaps
         act = alpha * libdevice.tanh(gate / alpha) / (1.0 + libdevice.exp(-gate))
@@ -153,8 +155,9 @@ def _act_and_mul(
     num_stages = 2 if block_d == 1024 else 3
     _act_and_mul_kernel[grid](
         o2, x2, d, alpha, limit, ACT=kind, ENABLE_PDL=pdl,
+        CUDA=target_info.is_cuda(),
         BLOCK_D=block_d, num_warps=4, num_stages=num_stages,
-        **({} if is_rocm() else {"launch_pdl": pdl}),
+        **({} if is_rocm() or is_musa() else {"launch_pdl": pdl}),
     )
     return out
 

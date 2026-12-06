@@ -21,6 +21,11 @@ def _is_rocm() -> bool:
     return getattr(torch.version, "hip", None) is not None
 
 
+def _is_musa() -> bool:
+    import torch
+    return getattr(torch.version, "musa", None) is not None
+
+
 def _nvcc_path() -> str | None:
     from torch.utils.cpp_extension import CUDA_HOME
 
@@ -56,6 +61,8 @@ def check_nvcc_matches_torch() -> None:
     """
     if _is_rocm():
         return  # ROCm uses hipcc, not nvcc
+    if _is_musa():
+        return  # MUSA uses mcc
     if os.getenv(ALLOW_MISMATCH_ENV, "").strip().lower() in _TRUE_VALUES:
         return
     torch_major = torch_cuda_major()

@@ -9,8 +9,8 @@ from __future__ import annotations
 import torch
 import triton
 import triton.language as tl
-from triton.language import target_info
-from triton.runtime.jit import constexpr_function
+from freetoken.kernel.triton.constexpr_compat import constexpr_function
+from freetoken.kernel.triton.target_info_compat import target_info
 
 from freetoken.kernel import backend
 from freetoken.kernel.triton.e4m3_compat import FORCE_EMU, e4m3_kernel_view, e4m3_native_cx, e4m3_u8_to_f32
