@@ -66,9 +66,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/LZ-QWQ/Freetoken-musa"
-Repository = "https://github.com/LZ-QWQ/Freetoken-musa"
-Issues = "https://github.com/LZ-QWQ/Freetoken-musa/issues"
+Homepage = "https://github.com/KiritaniShino/FreeToken-musa"
+Repository = "https://github.com/KiritaniShino/FreeToken-musa"
+Issues = "https://github.com/KiritaniShino/FreeToken-musa/issues"
 
 [project.scripts]
 ft = "freetoken.cli:main"
