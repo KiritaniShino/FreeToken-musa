@@ -142,8 +142,38 @@ ft serve --model /root/autodl-tmp/models/Qwen3.8-Flash-Next-NVFP4 \
   - 质数题（160 token）-> `2, 3, 5, 7, 11` 且正确解释 1 不是质数；全程 0 error。
 - 说明 NVFP4 软解、GDN、QSA 稀疏注意力、hyper-connection、PLE disk、MoE offload H2D 都工作。
 
-## 六、后续可做
+## 六、性能测量与 CUDA Graph（2026-12-06）
 
-- 性能：真实权重 decode 约 3~8 token/s（无 CUDA graph、PCIe offload、FP4 软解），
-  值得剖析（profiling 各 kernel、开 graph、调 cache 命中率）。
-- 稳定性长跑 / 多并发；开启 `--cuda-graph-max-bs` 后再测。
+### 6.1 基线（真实权重，单请求，无 graph）
+- decode 稳定 **~7.8 token/s**（~128 ms/token）；prefill 日志 ~1200 token/s。
+- MoE 稳态命中 **98–99.8%**（`--moe-collect-stats` 的 `MoE decode, ... hit`），每层每步 miss ~0.1–0.6。
+- `FREETOKEN_SKIP_FAST_INDEX_COPY=1` 对照：decode 7.8 -> 8.1 tok/s（+4%）=> **PCIe/offload 不是瓶颈**。
+- `ft bench bw --model`：PCIe gather 17.3 GB/s，CPU MoE 44 GB/s（但和 PCIe 重叠时只有 0.3 GB/s）=> offload 是最优后端。
+- 结论：decode 是**计算 + 每 kernel 启动开销**受限（prefill 每 token 0.83ms vs decode 128ms，~150x）。
+
+### 6.2 CUDA Graph 在 MUSA 上能跑（已修复）
+- **根因**：引擎默认开启 `expandable_segments`（`engine.py::_ensure_expandable_segments`），而
+  torch_musa **不支持在 expandable_segments 下做 graph 捕获**：捕获期任何分配都会失败，
+  报 `operation failed due to a previous error during capture` / `operation not permitted when stream is capturing`，
+  并伪装成「2 MiB OOM 但还有 4–12 GiB 空闲」。
+- **修复**（`engine.py`）：要捕获 graph 且是 MUSA 时跳过 expandable_segments。
+- **效果**（`--moe-cache-size 8000 --memory-ratio 0.7 --cuda-graph-max-bs 1`）：
+  decode **7.8 -> ~9.9 tok/s（+27%）**，TTFT 6.7 -> 3.0s，英文/中文贪心输出仍正确。
+- **注意**：graph 需要捕获显存余量，`--moe-cache-auto` 会把显存占满导致 capture OOM；
+  开 graph 时用 `--memory-ratio ~0.7`（或显式较小的 `--moe-cache-size`）。
+
+### 6.3 graph + 更大 batch 目前不稳定
+- `--cuda-graph-max-bs 8` 会捕获 [1,2,4,8] 四张图，共享 graph pool，需要 ~18 GiB 余量；
+  余量不足时捕获在 bs=2/1 上失败（`invalid argument`/OOM）。
+- 即使捕获成功，bs=8 运行时 GDN 的 **Triton autotuner** 会在首个该形状请求里现场 benchmark
+  （申请 256 MiB）而 OOM。=> 需要先预热 autotune、并把 graph pool/autotuner 显存算进预算。
+
+### 6.4 推荐配置
+- 单流低延迟：`--cuda-graph-max-bs 1 --moe-cache-size 8000 --memory-ratio 0.7`（~9.9 tok/s）。
+- 吞吐优先（暂不开 graph）：`--max-running-req 8 --moe-cache-auto`（8 并发聚合 ~10.9 tok/s）。
+
+### 6.5 后续可做
+- 预热 autotune 后再捕获 graph，并给 graph pool 预留显存 -> 让 graph+bs>1 可用（吞吐最大杠杆）。
+- **性能分析**（torch profiler / MUPTI）定位 GDN vs MoE FP4 vs QSA 的占比，再针对最热的 kernel 优化。
+- 让引擎在开 graph 时自动下调 `memory_ratio`（MUSA），避免用户手动调。
+- 注意：MUSA 当前单进程独占设备（第二个进程 `invalid device ordinal`），bench 工具不能与 server 并行跑。
