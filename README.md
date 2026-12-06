@@ -13,6 +13,9 @@
 
 Unlock datacenter-class intelligence on the hardware you already own — Run 290B+ frontier MoE models locally on your gaming PC at blistering interactive speeds.
 
+> **Unofficial fork of FreeToken with MUSA (Moore Threads) support. Not affiliated with FlashML.**
+> Upstream: [FlashML-org/FreeToken](https://github.com/FlashML-org/FreeToken).
+
 ## About
 
 FreeToken is an edge-native Mixture-of-Experts (MoE) serving engine designed for running frontier-scale open-weight models on personal and consumer hardware. It treats heterogeneous edge resources—GPUs, CPUs, host memory, and interconnects—as a unified, elastic inference platform. Its core features include:  
